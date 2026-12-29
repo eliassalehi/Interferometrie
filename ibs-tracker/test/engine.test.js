@@ -28,7 +28,7 @@ test('fewer than 5 exposures is never a suspect; unanalysed or unlogged days are
   let n = 0; for (const x of k) for (const a of Object.values(d[x].analysis.meals)) if (n < 4 && a.ingredients[0].name === 'oats') { a.ingredients.push({ name: 'durian', source: 'stated' }); n++; }
   const st = S(d); A.ok(st.rare.some(r => r.name === 'durian' && r.eaten === 4)); A.ok(!st.ingredients.some(r => r.name === 'durian'));
   A.throws(() => I.readReport({ summary: 5 }, st));
-  const rep = I.readReport({ summary: ['a', 'b', 'c'], triggers: [{ id: 'i:durian', strength: 'strong', reason: 'x' }, { id: 'i:garlic', strength: 'strong', reason: 'Bloating was caused by garlic, 9.87.' }] }, st);
+  const rep = I.readReport({ summary: ['a', 'b', 'c'], triggers: [{ id: 'i:durian', strength: 'strong', reason: 'x' }, { id: 'i:garlic', strength: 'strong', reason: 'Gas was caused by garlic, 9.87.' }] }, st);
   A.deepEqual(rep.triggers.map(t => t.id), ['i:garlic']); A.match(rep.triggers[0].reason, /associated with garlic/); A.equal(rep.unmatched, true);
   const full = st.ingredients.find(r => r.name === 'garlic').windows.w6.nWithout;
   delete d[k[20]].analysis; A.ok(S(d).ingredients.find(r => r.name === 'garlic').windows.w6.nWithout < full);
@@ -66,6 +66,7 @@ test('red flags, including denials', () => {
   A.equal(I.redFlags(d('saw blood in my stool')).length, 1); A.equal(I.redFlags(d('fièvre ce soir')).length, 1); A.equal(I.redFlags(d('no fever today')).length, 0); A.equal(I.redFlags(d('ate blood orange')).length, 0);
   A.equal(I.redFlags({ ...d('pain woke me up'), '2026-01-02': { factors: { note: 'cramps woke me again' } } }).length, 1);
 });
+test('Claude is told the score is gas, never bloating', () => { const d = fakeDays(40); for (const x of Object.values(d)) delete x.symptoms; const st = S(d), p = I.reportPrompt(st, I.dailyLog(d, st.from, st.to)); A.doesNotMatch(p, /bloating/i); A.match(p, /Gas is scored 0 to 10/); });
 test('csv', () => { const c = I.toCSV({ '2026-01-01': { meals: { a: { type: 'lunch', time: '12:00', text: '=1+1, "x"' } }, bloating: { morning: 0 } } }); A.match(c, /"'=1\+1, ""x"""/); A.match(c, /Morning 06–11,,,0/); });
-test('other symptoms: only known days count, garlic shows for gas', () => { const o = S(fakeDays(60)).other[0]; A.equal(o.name, 'gas'); A.ok(o.enough); A.ok(['garlic', 'fructans'].includes(o.rows[0].name)); });
+test('other symptoms: only known days count, garlic shows for bloating', () => { const o = S(fakeDays(60)).other[0]; A.equal(o.name, 'bloating'); A.ok(o.enough); A.ok(['garlic', 'fructans'].includes(o.rows[0].name)); });
 test('report prompt stays well under the size limit for a year', () => { const d = fakeDays(365), st = S(d), p = I.reportPrompt(st, I.dailyLog(d, st.from, st.to)); A.ok(Buffer.byteLength(p) < 200000, '' + p.length); A.ok(JSON.stringify(st).length < 150000); });

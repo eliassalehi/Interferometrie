@@ -1,4 +1,4 @@
-/* Made-up diary for tests only. Planted trigger: garlic (fructans), bloating +4 from 6 to 24 hours later.
+/* Made-up diary for tests only. Planted trigger: garlic (fructans), gas +4 from 6 to 24 hours later.
    Never published and never written to the real app's storage. */
 const I = globalThis.IBS;
 function rng(seed) { return () => (seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296; }
@@ -27,7 +27,7 @@ function fakeDays(n = 45, start = '2026-01-05', seed = 7) {
       const t = I.dayNo(date) * 1440 + (p.from + p.to) / 2, hit = garlicAt.some(g => t - g >= 360 && t - g < 1440);
       bloating[p.id] = Math.max(0, Math.min(10, Math.round({ morning: 1, midday: 2, evening: 3, night: 2 }[p.id] + (hit ? 4 : 0) + (R() - .5) * 2))); }
     days[date] = { v: 1, date, updatedAt: 1, meals, bloating, analysis: { at: 1, meals: an }, factors: { stress: Math.floor(R() * 10), sleep: 5 + Math.floor(R() * 4) } };
-    if (R() < 0.8) { if (Object.values(bloating).some(v => v >= 6)) days[date].symptoms = { s1: { name: 'gas', severity: 6, time: '09:00' } }; else days[date].noOther = true; }
+    if (R() < 0.8) { if (Object.values(bloating).some(v => v >= 6)) days[date].symptoms = { s1: { name: 'bloating', severity: 6, time: '09:00' } }; else days[date].noOther = true; }
   }
   return days;
 }

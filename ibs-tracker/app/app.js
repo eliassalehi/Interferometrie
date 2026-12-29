@@ -105,8 +105,8 @@ function analysisHtml(dd, m) {
 function symHtml(dd) {
   const list = E.symptoms(dd), st = E.stools(dd), own = (settings().custom || []).filter(x => !E.SYMPTOMS.includes(x)), cur = S.pad?.startsWith('b-') ? E.PERIODS.find(p => 'b-' + p.id === S.pad) : null;
   const gone = ['symptoms', 'stools'].flatMap(k => Object.entries(dd[k] || {}).filter(([, x]) => x?.deleted).map(([id, x]) => [k, id, x.name || 'stool type ' + x.type]));
-  return `<h2>Bloating</h2><div class="bloat">${E.PERIODS.map(p => { const v = E.bloat(dd, p.id); return `<button id="b-${p.id}" class="${v == null ? 'none' : 'v' + bucket(v)}" data-act="pad" data-k="b-${p.id}" aria-expanded="${S.pad === 'b-' + p.id}"><span>${p.label}</span><small>${p.hours}</small><strong>${v ?? 'Not filled in'}</strong></button>`; }).join('')}</div>
-  ${cur ? pad(S.pad, E.bloat(dd, cur.id), cur.label + ' bloating') : ''}
+  return `<h2>Gas</h2><div class="bloat">${E.PERIODS.map(p => { const v = E.bloat(dd, p.id); return `<button id="b-${p.id}" class="${v == null ? 'none' : 'v' + bucket(v)}" data-act="pad" data-k="b-${p.id}" aria-expanded="${S.pad === 'b-' + p.id}"><span>${p.label}</span><small>${p.hours}</small><strong>${v ?? 'Not filled in'}</strong></button>`; }).join('')}</div>
+  ${cur ? pad(S.pad, E.bloat(dd, cur.id), cur.label + ' gas') : ''}
   <div class="field"><label for="worst">Time it was worst<small>Optional</small></label><input type="time" id="worst" data-f="worst" value="${esc(dd.worstTime || '')}"></div>
   <h2 style="margin-top:22px">Other symptoms</h2>
   ${list.map(s => `<div class="card"><div class="row between"><b>${cap(esc(s.name))}</b><button class="link danger" data-act="del" data-k="symptoms" data-id="${esc(s.id)}">Delete</button></div><div class="row"><button class="grow ${s.severity == null ? '' : 'v' + bucket(s.severity)}" id="s-${esc(s.id)}" data-act="pad" data-k="s-${esc(s.id)}" aria-expanded="${S.pad === 's-' + s.id}">${s.severity == null ? 'Set severity' : 'Severity ' + s.severity}</button><input class="grow" type="time" aria-label="Time of ${esc(s.name)}" id="st-${esc(s.id)}" data-f="stime" data-k="symptoms" data-id="${esc(s.id)}" value="${esc(s.time || '')}"></div>${pad('s-' + s.id, s.severity, cap(s.name) + ' severity')}${s.time ? lateNote(s.time) : '<p class="quiet">Without a time, this can’t be linked to a meal.</p>'}</div>`).join('')}
@@ -138,11 +138,11 @@ function drawHistory() {
   if (first < store.liveFrom && !store.months.has(ym) && !S.monErr) store.month(ym).then(refresh, () => { S.monErr = true; refresh(); });
   let c = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'].map(d => `<span>${d}</span>`).join('') + '<span></span>'.repeat(lead);
   for (let i = 1; i <= n; i++) { const d = `${ym}-${String(i).padStart(2, '0')}`, x = day(d), w = E.worst(x), any = E.hasEntries(x), inc = any && !E.complete(x) && d < t, an = E.meals(x).length && E.analysisState(x) !== 'ok';
-    c += `<button data-act="goto" data-v="${d}" class="${w == null ? 'blank' : 'v' + bucket(w)} ${d === t ? 'now' : ''}" ${d > t ? 'disabled' : ''} aria-label="${nice(d)}: ${w == null ? 'bloating not filled in' : 'worst bloating ' + w}${inc ? ', incomplete' : ''}${an ? ', food not analysed' : ''}">${i}<span class="marks" style="color:inherit">${inc ? '<i class="ring"></i>' : ''}${an ? '<i class="sq"></i>' : ''}</span></button>`; }
+    c += `<button data-act="goto" data-v="${d}" class="${w == null ? 'blank' : 'v' + bucket(w)} ${d === t ? 'now' : ''}" ${d > t ? 'disabled' : ''} aria-label="${nice(d)}: ${w == null ? 'gas not filled in' : 'worst gas ' + w}${inc ? ', incomplete' : ''}${an ? ', food not analysed' : ''}">${i}<span class="marks" style="color:inherit">${inc ? '<i class="ring"></i>' : ''}${an ? '<i class="sq"></i>' : ''}</span></button>`; }
   const loading = first < store.liveFrom ? !store.months.has(ym) : !store.liveReady;
   view.innerHTML = `<section><div class="cal">${c}</div>${S.monErr ? '<div class="note"><p>This month could not be loaded.</p><button data-act="mon" data-v="0">Try again</button></div>' : loading ? '<p class="quiet">Loading…</p>' : ''}
-  <div class="legend"><span>Worst bloating</span>${['0', '1–2', '3–4', '5–6', '7–8', '9–10'].map((l, i) => `<span><i class="sw v${i}"></i>${l}</span>`).join('')}</div>
-  <div class="legend"><span><i class="ring"></i>Incomplete: no meal, or a bloating score missing</span><span><i class="sq"></i>Food not analysed, or out of date</span></div></section>`;
+  <div class="legend"><span>Worst gas</span>${['0', '1–2', '3–4', '5–6', '7–8', '9–10'].map((l, i) => `<span><i class="sw v${i}"></i>${l}</span>`).join('')}</div>
+  <div class="legend"><span><i class="ring"></i>Incomplete: no meal, or a gas score missing</span><span><i class="sq"></i>Food not analysed, or out of date</span></div></section>`;
 }
 
 /* ---------- Report ---------- */
@@ -160,7 +160,7 @@ function drawReport() {
   view.innerHTML = conflictBox() + `<section><h2>New report</h2>${segs('period', [['14', '14 days'], ['30', '30 days'], ['90', '90 days'], ['all', 'All']], S.period)}
   ${S.repJob ? `<div class="card row between"><span>${esc(S.repJob.text)}</span><button data-act="rep-stop">Stop</button></div>` : '<button class="main wide" id="create" data-act="create">Create report</button>'}
   ${S.repErr ? `<div class="note" role="alert">${esc(S.repErr)}</div>` : ''}<p class="quiet">The figures are calculated on this page. Claude then explains them, which can take a minute or two.</p></section>
-  <section><h2>Saved reports</h2>${list.map(x => `<button class="item" data-act="rep-open" data-v="${esc(x.id)}"><span>${nice(E.dateStr(new Date(x.createdAt)))}<br><small>${nice(x.stats.from)} to ${nice(x.stats.to)}</small></span><span aria-hidden="true">›</span></button>`).join('') || `<p class="quiet">${S.reports === 'ready' ? 'None yet. A first report needs about two weeks of meals and bloating scores.' : S.reports === 'error' ? 'Saved reports could not be loaded. <button class="link" data-act="rep-load">Try again</button>' : 'Loading…'}</p>`}
+  <section><h2>Saved reports</h2>${list.map(x => `<button class="item" data-act="rep-open" data-v="${esc(x.id)}"><span>${nice(E.dateStr(new Date(x.createdAt)))}<br><small>${nice(x.stats.from)} to ${nice(x.stats.to)}</small></span><span aria-hidden="true">›</span></button>`).join('') || `<p class="quiet">${S.reports === 'ready' ? 'None yet. A first report needs about two weeks of meals and gas scores.' : S.reports === 'error' ? 'Saved reports could not be loaded. <button class="link" data-act="rep-load">Try again</button>' : 'Loading…'}</p>`}
   ${gone.map(x => `<p class="quiet">Deleted report of ${nice(E.dateStr(new Date(x.createdAt)))} <button class="link" data-act="rep-restore" data-v="${esc(x.id)}">Restore</button></p>`).join('')}</section>`;
 }
 function loadReports() { S.reports = 'loading'; store.allReports().then(() => { S.reports = 'ready'; if (S.tab === 'report') refresh(); }, () => { S.reports = 'error'; if (S.tab === 'report') refresh(); }); }
@@ -173,7 +173,7 @@ async function createReport() {
     const to = today(), n = +S.period, from0 = n ? E.addDays(to, 1 - n) : null, got = await store.days(from0 && E.addDays(from0, -2)); if (ctl.signal.aborted) return stop();
     const days = got.days, dates = Object.keys(days).filter(d => E.hasEntries(days[d]) && d <= to), from = from0 || dates[0]; if (!dates.length) return stop('There are no entries in this period yet.');
     const inside = dates.filter(d => d >= from), todo = inside.filter(d => E.meals(days[d]).some(m => !E.usable(days[d], m)));
-    if (!inside.some(d => E.worst(days[d]) != null)) return stop('There are no bloating scores in this period, so there is nothing to compare.');
+    if (!inside.some(d => E.worst(days[d]) != null)) return stop('There are no gas scores in this period, so there is nothing to compare.');
     if (todo.length === inside.filter(d => E.meals(days[d]).length).length) return stop('No meals in this period are analysed yet. Open a day, then tap “Analyse this day’s food”.');
     if (todo.length && !await ask('Some days aren’t analysed', `${todo.length} ${todo.length === 1 ? 'day has' : 'days have'} meals that aren’t analysed: ${todo.slice(0, 8).map(d => nice(d, { day: 'numeric', month: 'short' })).join(', ')}${todo.length > 8 ? ' and more' : ''}. They can’t be used in the comparison.`, 'Create anyway')) return stop();
     const stats = E.stats(days, from, to), log = E.dailyLog(days, from, to), sample = await sampleP; if (!sample) return stop(COPY.none);
