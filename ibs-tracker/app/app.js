@@ -188,20 +188,49 @@ async function createReport() {
 }
 
 /* ---------- Claude: one day's food ---------- */
-async function analyse() {
-  if (S.job) return; const date = S.date, ctl = new AbortController(), asked = E.meals(day()); if (!asked.length) return;
-  S.job = { date, ctl }; delete S.jobErr[date]; render();
+/* One day, one request. Returns null when all went well, or an error code. */
+async function analyseDay(date, ctl) {
+  const asked = E.meals(day(date)); if (!asked.length) return null; delete S.jobErr[date];
   try {
-    const sample = await sampleP; if (!sample) throw { code: 'none' };
+    const sample = await sampleP; if (!sample) throw { code: 'none' }; if (ctl.signal.aborted) throw { code: 'cancelled' };
     const known = [...new Set([...(settings().names || []), ...[...store.docs.values()].filter(e => /\/days\//.test(e.path)).flatMap(e => Object.values(store.view(e.path)?.corrections || {}).flatMap(c => Object.values(c.ing || {}).map(o => o?.name && E.cleanName(o.name)).filter(Boolean)))])];
     const reply = await sample.json(E.foodPrompt({ meals: Object.fromEntries(asked.map(m => [m.id, m])) }, known), { cache: false, signal: ctl.signal });
     const got = E.readFood(reply, asked, known);
     edit({ analysis: { at: Date.now(), meals: got.meals } }, date);
     if (got.names.length !== (settings().names || []).length) store.edit(store.root, { v: E.VERSION, names: got.names.slice(-800) });
-    if (got.missing) S.jobErr[date] = `Claude left out ${got.missing} ${got.missing === 1 ? 'meal' : 'meals'}. Try again.`;
-  } catch (e) { const m = claudeErr(e); if (m) S.jobErr[date] = m; }
-  S.job = null; refresh();
+    if (got.missing) { S.jobErr[date] = `Claude left out ${got.missing} ${got.missing === 1 ? 'meal' : 'meals'}. Try again.`; return 'missing'; }
+    return null;
+  } catch (e) { const m = claudeErr(e); if (m) S.jobErr[date] = m; return e?.code || 'unknown'; }
 }
+async function analyse() {
+  if (S.job || !E.meals(day()).length) return; const date = S.date, ctl = new AbortController();
+  S.job = { date, ctl }; delete S.jobErr[date]; render(); await analyseDay(date, ctl); S.job = null; refresh();
+}
+/* Every remaining day, one after the other, each with its own request and saved before the next one starts.
+   Started only by the button in the Backup window. A failed day is never retried by itself. */
+const todoDays = days => Object.keys(days).filter(d => d <= today() && E.meals(days[d]).length && E.analysisState(days[d]) !== 'ok').sort();
+async function analyseRest(list) {
+  if (S.job || !list.length) return; const ctl = new AbortController(), failed = []; let done = 0, stop = '', row = 0;
+  S.bulkMsg = ''; S.job = { ctl, date: list[0], bulk: true, n: 0, total: list.length };
+  for (const d of list) {
+    Object.assign(S.job, { date: d, n: done + failed.length + 1 }); drawBulk(); refresh();
+    const err = await analyseDay(d, ctl);
+    if (ctl.signal.aborted) { stop = 'Stopped.'; break; }
+    if (!err) { row = 0; done++; if (!await store.flush(store.day(d))) { stop = 'Stopped, because the last result isn’t saved yet. It is kept on this device.'; break; } continue; }
+    failed.push(d); if (!['invalid_json', 'refused', 'missing'].includes(err) && (err !== 'upstream_error' || ++row > 1)) { stop = 'Stopped. ' + claudeErr({ code: err }); break; }
+  }
+  const left = list.length - done; S.job = null;
+  S.bulkMsg = [stop, `${done} of ${list.length} ${list.length === 1 ? 'day' : 'days'} analysed and kept.`, left ? `Still to do: ${(failed.length ? failed : list.slice(done)).slice(0, 6).map(x => nice(x, { day: 'numeric', month: 'short' })).join(', ')}${left > 6 ? ' and more' : ''}. Press the button again to continue.` : ''].filter(Boolean).join(' ');
+  if ($('bulk')) checkBulk(); else toast(S.bulkMsg); refresh();
+}
+function drawBulk() {
+  const box = $('bulk'), j = S.job; if (!box) return;
+  if (j) { box.innerHTML = `<div class="card row between"><span>${j.bulk ? `Day ${j.n} of ${j.total}: ${nice(j.date, { day: 'numeric', month: 'short' })}` : 'Claude is reading a day…'}</span><button id="bulk-stop">Stop</button></div><p class="quiet">You can close this window, but keep the app open. Finished days are kept.</p>`; $('bulk-stop').onclick = () => j.ctl.abort(); return; }
+  const n = S.todo?.length, msg = S.bulkMsg ? `<p role="status">${esc(S.bulkMsg)}</p>` : '';
+  box.innerHTML = msg + (S.todo === null ? '<p class="quiet">Checking which days still need analysing…</p>' : S.todo === false ? '<p class="quiet">Could not check which days still need analysing.</p>' : n ? `<button class="wide" id="bulk-go">Analyse ${n} remaining ${n === 1 ? 'day' : 'days'}</button><p class="quiet">Do this before exporting, so the file includes them. Claude reads each day separately, one request per day, so this can take a while and uses your Claude allowance.</p>` : '<p class="quiet">Every day with meals is analysed.</p>');
+  if (n) $('bulk-go').onclick = () => analyseRest(S.todo);
+}
+async function checkBulk() { S.todo = null; drawBulk(); try { S.todo = todoDays((await store.days()).days); } catch { S.todo = false; } drawBulk(); }
 function fixIng(id, key) {
   const e = E.effective(day(), id), cur = e.ingredients.find(i => i.key === key), date = S.date;
   dialog(`<h2>${cur ? 'Correct ingredient' : 'Add ingredient'}</h2><label for="ing">Name, in English if you can</label><input id="ing" list="names" value="${esc(cur?.name || '')}" autocomplete="off"><datalist id="names">${(settings().names || []).map(n => `<option value="${esc(n)}">`).join('')}</datalist><p class="quiet">Your correction stays, even if you analyse this meal again.</p><div class="row"><button class="main grow" id="ok">Save</button>${cur ? '<button class="danger" id="rm">Not in this meal</button>' : ''}<button class="link" id="no">Cancel</button></div>`);
@@ -246,8 +275,8 @@ async function exportAs(kind) {
 }
 function dataMenu() {
   const last = settings().lastBackupAt;
-  dialog(`<h2>Backup</h2><p class="quiet">${last ? 'Last backup: ' + nice(E.dateStr(new Date(last))) : 'No backup yet.'} Keep the file somewhere private.</p><button class="wide main" id="x1">Export backup</button><p class="quiet">Everything, in one file this app can read back.</p><button class="wide" id="x2">Export CSV</button><p class="quiet">Your days as a spreadsheet, without reports.</p><button class="wide" id="x3">Import backup</button><p class="quiet">Shows what will change before anything is saved.</p><button class="link" id="no">Close</button>`);
-  $('x1').onclick = () => exportAs('json'); $('x2').onclick = () => exportAs('csv'); $('x3').onclick = () => { closeDlg(); $('import-file').click(); }; $('no').onclick = closeDlg;
+  dialog(`<h2>Backup</h2><p class="quiet">${last ? 'Last backup: ' + nice(E.dateStr(new Date(last))) : 'No backup yet.'} Keep the file somewhere private.</p><div id="bulk"></div><button class="wide main" id="x1">Export backup</button><p class="quiet">Everything, in one file this app can read back.</p><button class="wide" id="x2">Export CSV</button><p class="quiet">Your days as a spreadsheet, without reports.</p><button class="wide" id="x3">Import backup</button><p class="quiet">Shows what will change before anything is saved.</p><button class="link" id="no">Close</button>`);
+  if (!S.job) S.bulkMsg = ''; checkBulk(); $('x1').onclick = () => exportAs('json'); $('x2').onclick = () => exportAs('csv'); $('x3').onclick = () => { closeDlg(); $('import-file').click(); }; $('no').onclick = closeDlg;
 }
 $('import-file').onchange = async ev => {
   const file = ev.target.files[0]; ev.target.value = ''; if (!file) return; let bak, cur;
