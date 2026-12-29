@@ -11,6 +11,7 @@ Always update that artifact; never create a second one, because the diary's data
 - Saves send only changed fields (`update`), never a whole day over an existing one. Deleting sets `deleted: true`.
 - Claude is called only by the "Analyse" and "Create report" buttons. Statistics are computed in `engine.js`, never by Claude.
 - The main score is gas, stored under the field name `bloating`. Do not rename the field.
+- Lactose counts as eaten only for meals with `lactase: false`. `true` or no answer leaves the meal out of the lactose comparison.
 - A blank score is missing, not 0. A logged day runs 06:00 to 06:00.
 - Test data stays in `test/`; never write it to the real diary.
 

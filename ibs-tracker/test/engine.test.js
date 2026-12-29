@@ -67,6 +67,16 @@ test('red flags, including denials', () => {
   A.equal(I.redFlags({ ...d('pain woke me up'), '2026-01-02': { factors: { note: 'cramps woke me again' } } }).length, 1);
 });
 test('Claude is told the score is gas, never bloating', () => { const d = fakeDays(40); for (const x of Object.values(d)) delete x.symptoms; const st = S(d), p = I.reportPrompt(st, I.dailyLog(d, st.from, st.to)); A.doesNotMatch(p, /bloating/i); A.match(p, /Gas is scored 0 to 10/); });
+test('lactose counts only when "no lactase" was chosen', () => {
+  const set = v => { const d = fakeDays(60); for (const x of Object.values(d)) for (const m of Object.values(x.meals)) if (v !== undefined) m.lactase = v; return d; };
+  const no = S(set(false)).groups.find(r => r.name === 'lactose'); A.ok(no.enough && no.eaten >= 5); A.equal(no.note, 'without lactase');
+  for (const v of [true, null, undefined]) A.equal(S(set(v)).groups.find(r => r.name === 'lactose'), undefined);
+  // half answered "no", half unanswered: unanswered dairy is in neither column
+  const d = set(false), only = S(d).groups.find(r => r.name === 'lactose').windows.w6; let i = 0; for (const x of Object.values(d)) for (const m of Object.values(x.meals)) if (/cream|yoghurt/.test(m.text) && i++ % 2) m.lactase = null;
+  const w = S(d).groups.find(r => r.name === 'lactose'); A.equal(w.eaten, Math.ceil(i / 2)); A.ok(w.windows.w6.nWith < only.nWith); A.ok(w.windows.w6.nWithout <= only.nWithout);
+  A.equal(S(d).ingredients[0].name, 'garlic'); A.equal(I.analysisState({ ...d['2026-01-06'] }), 'ok', 'answering does not make an analysis out of date');
+  const day = Object.values(set(true))[0]; day.meals.t0_0.lactaseAmount = '2 tablets'; A.match(I.toCSV({ x: day }), /,yes,2 tablets/); A.match(I.dailyLog({ '2026-01-05': day }, '2026-01-05', '2026-01-05'), /lactase taken: 2 tablets/);
+});
 test('csv', () => { const c = I.toCSV({ '2026-01-01': { meals: { a: { type: 'lunch', time: '12:00', text: '=1+1, "x"' } }, bloating: { morning: 0 } } }); A.match(c, /"'=1\+1, ""x"""/); A.match(c, /Morning 06–11,,,0/); });
 test('other symptoms: only known days count, garlic shows for bloating', () => { const o = S(fakeDays(60)).other[0]; A.equal(o.name, 'bloating'); A.ok(o.enough); A.ok(['garlic', 'fructans'].includes(o.rows[0].name)); });
 test('report prompt stays well under the size limit for a year', () => { const d = fakeDays(365), st = S(d), p = I.reportPrompt(st, I.dailyLog(d, st.from, st.to)); A.ok(Buffer.byteLength(p) < 200000, '' + p.length); A.ok(JSON.stringify(st).length < 150000); });

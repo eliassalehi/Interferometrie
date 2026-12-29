@@ -75,11 +75,12 @@ function backupBox() {
 
 function mealCard(dd, m, isNew) {
   const editing = S.open === m.id;
-  if (!editing) return `<div class="card"><button class="meal-top" id="top-${esc(m.id)}" data-act="open" data-id="${esc(m.id)}" aria-label="Edit this meal"><b>${esc(m.time || 'No time')}</b><span>${cap(esc(m.type))}${m.portion && m.portion !== 'normal' ? ', ' + esc(m.portion) : ''}</span><span>Edit</span></button><p class="meal-text">${esc(m.text)}</p>${analysisHtml(dd, m)}</div>`;
+  if (!editing) return `<div class="card"><button class="meal-top" id="top-${esc(m.id)}" data-act="open" data-id="${esc(m.id)}" aria-label="Edit this meal"><b>${esc(m.time || 'No time')}</b><span>${cap(esc(m.type))}${m.portion && m.portion !== 'normal' ? ', ' + esc(m.portion) : ''}</span><span>Edit</span></button><p class="meal-text">${esc(m.text)}</p>${m.lactase === true ? `<p class="quiet">Lactase taken${m.lactaseAmount ? ': ' + esc(m.lactaseAmount) : ''}</p>` : m.lactase === false ? '<p class="quiet">No lactase</p>' : ''}${analysisHtml(dd, m)}</div>`;
   return `<div class="card">${segs('mtype', E.MEAL_TYPES.map(t => [t, cap(t)]), m.type, `data-id="${esc(m.id)}"`)}
   <label class="quiet" for="text-${esc(m.id)}">What you ate or drank, in any language</label><textarea id="text-${esc(m.id)}" data-f="text" data-id="${esc(m.id)}" placeholder="Pasta with cream sauce, garlic, 2 glasses of white wine">${esc(m.text)}</textarea>
   <div class="row" style="margin-top:10px"><label for="time-${esc(m.id)}">Time</label><input class="grow" type="time" id="time-${esc(m.id)}" data-f="time" data-id="${esc(m.id)}" value="${esc(m.time || '')}"></div>${m.guessed ? '<p class="quiet">Usual time for this meal. Change it if needed: the report depends on it.</p>' : ''}${lateNote(m.time)}
   <div class="row"><span class="quiet">Portion, optional</span></div>${segs('portion', [['small', 'Small'], ['normal', 'Normal'], ['large', 'Large']], m.portion, `data-id="${esc(m.id)}"`)}
+  <div class="field"><span>Lactase taken?<small>Lactose counts only if you choose No</small></span>${segs('lactase', [[true, 'Yes'], [false, 'No']], m.lactase, `data-id="${esc(m.id)}"`)}</div>${m.lactase === true ? `<div class="row" style="margin-bottom:12px"><label for="lac-${esc(m.id)}">Amount</label><input class="grow" id="lac-${esc(m.id)}" data-f="lac" data-id="${esc(m.id)}" maxlength="40" placeholder="2 tablets, or 9000 units" value="${esc(m.lactaseAmount || '')}"></div>` : ''}
   <div class="row"><button class="main grow" data-act="done">Done</button>${isNew ? '<button class="link" data-act="drop">Cancel</button>' : `<button class="link danger" data-act="del" data-k="meals" data-id="${esc(m.id)}">Delete</button>`}</div></div>`;
 }
 function mealsHtml(dd) {
@@ -95,6 +96,7 @@ function analysisHtml(dd, m) {
   const e = E.effective(dd, m.id), st = E.mealState(dd, m); if (!e) return ''; const id = `data-id="${esc(m.id)}"`, n = e.nutrition || {};
   return `<div class="an">${st === 'stale' ? '<p><b>Out of date:</b> <span class="quiet">you edited this meal after the analysis.</span></p>' : ''}
   ${e.questions.map((q, i) => `<div class="note"><p>${esc(q)}</p><div class="row"><input class="grow" id="ans-${esc(m.id)}-${i}" aria-label="${esc(q)}" placeholder="Your answer"><button data-act="answer" ${id} data-i="${i}">Add to meal</button></div></div>`).join('')}
+  ${m.lactase == null && e.triggers.some(t => t.trigger === 'lactose' && t.level !== 'low') ? `<div class="field"><span>Contains lactose. Lactase taken?</span>${segs('lactase', [[true, 'Yes'], [false, 'No']], null, id)}</div>` : ''}
   <details class="sm" id="an-${esc(m.id)}"><summary>${e.triggers.length ? 'Possible triggers: ' + esc([...new Set(e.triggers.map(t => t.trigger))].join(', ')) : 'No likely triggers'}</summary>
   ${e.triggers.map(t => `<button class="trig" data-act="fix-trig" ${id} data-k="${esc(t.key)}"><span><em>${cap(esc(t.trigger))}</em> from ${esc(t.ingredient)}</span><span>${cap(esc(t.level))}</span><small>${t.mine ? 'Corrected by you' : 'Confidence: ' + esc(t.confidence)}</small></button>`).join('')}
   <button class="link" data-act="fix-trig" ${id} data-k="">Add trigger</button>
@@ -276,6 +278,7 @@ const A = {
   add: () => { const isToday = S.date === today(), time = nowT(), type = guessType(time); S.pad = null; S.draft = { id: uid('m'), type, time: isToday ? time : USUAL[type], text: '', portion: null, createdAt: Date.now(), guessed: !isToday }; S.open = S.draft.id; render(); $('text-' + S.open)?.focus(); },
   drop: () => { S.draft = S.open = null; render(); }, open: b => { S.draft = null; S.open = b.dataset.id; S.pad = null; render(); }, done: () => { S.open = S.draft = null; document.activeElement?.blur(); render(); },
   mtype: b => { const p = { type: b.dataset.v }, d = S.draft; if (d?.guessed && !d.edited) p.time = USUAL[p.type]; setMeal(b.dataset.id, p); render(); }, portion: b => { const m = S.draft?.id === b.dataset.id ? S.draft : day().meals[b.dataset.id]; setMeal(b.dataset.id, { portion: m.portion === b.dataset.v ? null : b.dataset.v }); render(); },
+  lactase: b => { const { id } = b.dataset, v = b.dataset.v === 'true', m = S.draft?.id === id ? S.draft : day().meals[id]; setMeal(id, { lactase: m.lactase === v ? null : v }); render(); },
   copy: copyMeal, analyse, stop: () => S.job?.ctl.abort(), answer: b => { const m = day().meals[b.dataset.id], q = E.effective(day(), b.dataset.id).questions[+b.dataset.i], a = $(`ans-${b.dataset.id}-${b.dataset.i}`).value.trim(); if (!a) return; edit({ meals: { [b.dataset.id]: { text: `${m.text.trim()} (${q} ${a})` } } }); document.activeElement?.blur(); render(); },
   'fix-ing': b => fixIng(b.dataset.id, b.dataset.k), 'fix-trig': b => fixTrig(b.dataset.id, b.dataset.k),
   pad: b => { S.pad = S.pad === b.dataset.k ? null : b.dataset.k; render(); showPad(); },
@@ -299,6 +302,7 @@ document.addEventListener('click', ev => { const b = ev.target.closest('[data-ac
 view.addEventListener('input', ev => {
   const t = ev.target, { f, id } = t.dataset, v = t.value;
   if (f === 'text') { if (S.draft?.id === id) { if (v.trim()) commitDraft(v); } else if (v.trim()) edit({ meals: { [id]: { text: v } } }); }
+  else if (f === 'lac') setMeal(id, { lactaseAmount: v.trim() || null });
   else if (f === 'note' || f === 'medsText') { edit({ factors: { [f]: v || null } }); $('flag').innerHTML = flagHtml(E.redFlags({ [S.date]: day() })); }
   else if (f === 'sleep') { const n = v.trim() === '' ? null : Number(v.replace(',', '.')); if (n === null || (n >= 0 && n <= 24)) edit({ factors: { sleep: n } }); }
 });

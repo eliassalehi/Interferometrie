@@ -135,6 +135,7 @@ Rules
 - Wheat, rye and barley are sources of fructans. Do not treat gluten as the trigger.
 - Aged hard cheese and butter are low in lactose. Garlic-infused oil is low in fructans. Say "low" or leave out triggers that are negligible at the amount eaten.
 - nutrition is a rough estimate for the portion eaten: kcal, and grams of protein, carbohydrate, fat and fibre.
+- The diary keeper is lactose intolerant and records lactase tablets separately. Still list lactose by what the food contains, and never ask about lactase.
 - questions: at most two in total for the whole day, short, only if the answer would change a trigger level, such as "Was the milk lactose-free?". Usually none. Never ask what the description already answers.
 
 Reply with only this JSON, one entry per meal and the same ids:
@@ -209,7 +210,10 @@ Reply with only this JSON, one entry per meal and the same ids:
           if (m.portion === 'large' && !e.triggers.some(t => t.trigger === 'large meal')
             && !Object.values(day.corrections?.[m.id]?.trig || {}).some(o => o?.op === 'remove' && o.trigger === 'large meal')) grp.set('large meal', 1);
         }
-        list.push({ date, t: ok ? absTime(date, m.time) : null, ok, ing, grp });
+        /* Known lactose intolerance: lactose counts only when I said that no lactase was taken.
+           With lactase, or with no answer, the meal is neither "with lactose" nor "without" and is left out of that comparison. */
+        const unsure = new Set(); if ((grp.get('lactose') ?? -1) >= 1 && m.lactase !== false) { grp.delete('lactose'); unsure.add('lactose'); }
+        list.push({ unsure, date, t: ok ? absTime(date, m.time) : null, ok, ing, grp });
       }
       foodDays.set(dayNo(date), known ? 'known' : 'unknown');
     }
@@ -221,12 +225,14 @@ Reply with only this JSON, one entry per meal and the same ids:
   function compare(f, w, obs, M, pMean) {
     const W = [], O = [];
     const byDay = f.byDay || (f.byDay = M.list.filter(m => m.ok && has(m, f)).map(m => m.t));
+    const skip = f.skip || (f.skip = f.kind === 'group' ? M.list.filter(m => m.ok && m.unsure.has(f.name)).map(m => m.t) : []);
     const exposuresSeen = new Set();
     for (const o of obs) {
       const lo = o.t - w.to, hi = o.t - w.from;                    // meals eaten after lo, up to and including hi
       let hit = false;
       for (const t of byDay) if (t > lo && t <= hi) { hit = true; exposuresSeen.add(t); }
       if (hit) { W.push(o); continue; }
+      if (skip.some(t => t > lo && t <= hi)) continue;
       /* "Not eaten" must be known: every logged day the window touches needs its meals, all analysed. */
       let known = true;
       for (let d = Math.floor((lo - 360) / 1440); d <= Math.floor((hi - 360) / 1440); d++) if (M.foodDays.get(d) !== 'known') { known = false; break; }
@@ -255,6 +261,7 @@ Reply with only this JSON, one entry per meal and the same ids:
     return names.map(f0 => {
       const f = { ...f0 }, eaten = M.list.filter(m => m.ok && m.date >= M.from && has(m, f)).length;
       const row = { id: (f.kind === 'group' ? 'g:' : 'i:') + f.name, kind: f.kind, name: f.name, eaten, windows: {} };
+      if (row.id === 'g:lactose') row.note = 'without lactase';
       if (f.kind === 'ingredient') row.stated = M.list.filter(m => m.ok && m.date >= M.from && m.ing.get(f.name) === 'stated').length;
       if (eaten >= MIN_N) for (const w of WINDOWS) row.windows[w.id] = compare(f, w, obs, M, pMean);
       row.enough = eaten >= MIN_N && Object.values(row.windows).some(x => x.enough);
@@ -368,7 +375,7 @@ Reply with only this JSON, one entry per meal and the same ids:
     return all.slice(-max).map(([d, x]) => {
       const b = PERIODS.map(p => bloat(x, p.id) ?? '-').join('/'), f = x.factors || {}, bits = [`${d} gas ${b}${x.worstTime ? ' worst at ' + x.worstTime : ''}`];
       bits.push('food: ' + (meals(x).map(m => { const e = usable(x, m) ? effective(x, m.id) : null;
-        return `${m.time || '?'} ${m.type}${m.portion ? ' (' + m.portion + ')' : ''} ` + (e ? e.ingredients.map(i => i.name).join(', ') + (e.triggers.length ? ' [' + [...new Set(e.triggers.map(t => t.trigger + ' ' + t.level))].join(', ') + ']' : '') : 'not analysed: ' + m.text.slice(0, 120)); }).join('; ') || 'not logged'));
+        return `${m.time || '?'} ${m.type}${m.portion ? ' (' + m.portion + ')' : ''} ` + (e ? e.ingredients.map(i => i.name).join(', ') + (e.triggers.length ? ' [' + [...new Set(e.triggers.map(t => t.trigger + ' ' + t.level))].join(', ') + ']' : '') : 'not analysed: ' + m.text.slice(0, 120)) + (m.lactase === true ? ' {lactase taken' + (m.lactaseAmount ? ': ' + m.lactaseAmount.slice(0, 40) : '') + '}' : m.lactase === false ? ' {no lactase}' : e?.triggers.some(t => t.trigger === 'lactose') ? ' {lactase not answered}' : ''); }).join('; ') || 'not logged'));
       const s = symptoms(x); bits.push('other symptoms: ' + (s.length ? s.map(y => `${y.name} ${y.severity ?? '?'}/10 ${y.time || ''}`.trim()).join(', ') : x.noOther ? 'none' : 'not filled in'));
       const t = stools(x); if (t.length) bits.push('stool: ' + t.map(y => `type ${y.type} ${y.time || ''}`.trim()).join(', '));
       const o = []; if (isNum(f.stress)) o.push('stress ' + f.stress); if (isNum(f.sleep)) o.push('sleep ' + f.sleep + 'h'); if (f.exercise) o.push('exercise ' + f.exercise);
@@ -391,6 +398,7 @@ How to read the figures
 - "adjusted" compares only the same time of day (evenings with evenings), because gas and meals both follow the clock. Prefer it when ranking. "margin" is a rough uncertainty: an adjusted difference smaller than its margin may be chance.
 - Many foods were compared at once (counts.foodsCompared), so a few differences will look large by chance.
 - "g:" ids are trigger groups, counted when the level was medium or high. "i:" ids are ingredients. A trigger group and its main ingredient are the same evidence, not two confirmations.
+- The person already knows they are lactose intolerant and takes lactase with dairy. The lactose group counts only meals marked "no lactase"; meals with lactase, or not answered, are left out of that comparison. Dairy ingredients are still counted whether or not lactase was taken.
 - In the log, "-" and "not filled in" mean missing, never zero.
 
 RESULTS
@@ -404,6 +412,7 @@ Write in English, plainly and calmly, to the person ("you"). Rules:
 - strength is "strong", "moderate" or "weak". Strong needs an adjusted difference clearly larger than its margin, at least 8 times eaten, and no equally good other explanation. If nothing qualifies, return an empty list and say so.
 - Never list anything from notEnoughData as a suspect or as tolerated. Never list a food whose adjusted difference is zero or below as a suspect.
 - Prefer the most specific explanation: if one ingredient accounts for a group's result, say so.
+- Do not present lactose as a discovery, do not list lactose as tolerated, and do not suggest testing lactose or stopping lactase. You may say "your known lactose intolerance". If a dairy food stands out although lactase was taken, say so neutrally: the amount of lactase, or something else in that food or meal, are both possible.
 - tolerated: foods eaten often with no higher gas in any window that has enough data.
 - Foods in eatenTogether cannot be told apart by this data. Say so.
 - Before anyone cuts out several food groups they should see a dietitian. Suggest testing one thing at a time.
@@ -440,7 +449,7 @@ Reply with only this JSON:
       .filter(t => t.row && t.row.enough && t.row.score > 0 && t.strength in order && !seen.has(t.row.id) && seen.add(t.row.id))
       .map(({ row, strength, reason }) => { const b = row.windows[row.best]; return { id: row.id, strength: strength === 'strong' && (row.eaten < 8 || !(b.adj > (b.margin ?? 99))) ? 'moderate' : strength, reason }; })
       .sort((a, b) => order[a.strength] - order[b.strength]);
-    const tolerated = arr(reply.tolerated).map(t => ({ row: find(t.id), reason: check(text(t.reason)) })).filter(t => t.row && t.row.enough && t.row.score < 0.5 && !triggers.some(x => x.id === t.row.id)).map(t => ({ id: t.row.id, reason: t.reason }));
+    const tolerated = arr(reply.tolerated).map(t => ({ row: find(t.id), reason: check(text(t.reason)) })).filter(t => t.row && t.row.enough && t.row.id !== 'g:lactose' && t.row.score < 0.5 && !triggers.some(x => x.id === t.row.id)).map(t => ({ id: t.row.id, reason: t.reason }));
     const p = isObj(reply.patterns) ? reply.patterns : {}, n = isObj(reply.next_test) ? reply.next_test : {};
     return { summary, triggers, tolerated,
       together: arr(reply.together).filter(t => Array.isArray(t.foods)).map(t => ({ foods: t.foods.map(x => String(x).replace(/^[ig]:/, '').slice(0, 60)).slice(0, 6), note: check(text(t.note)) })),
@@ -497,13 +506,13 @@ Reply with only this JSON:
     return plan;
   }
   function toCSV(days) {
-    const H = ['Date', 'Record', 'Time', 'Name', 'Description', 'Portion', 'Score or value', 'Ingredients', 'Possible triggers', 'Calories (estimate)', 'Protein g (estimate)', 'Carbohydrate g (estimate)', 'Fat g (estimate)', 'Fibre g (estimate)'];
+    const H = ['Date', 'Record', 'Time', 'Name', 'Description', 'Portion', 'Score or value', 'Ingredients', 'Possible triggers', 'Calories (estimate)', 'Protein g (estimate)', 'Carbohydrate g (estimate)', 'Fat g (estimate)', 'Fibre g (estimate)', 'Lactase taken', 'Lactase amount'];
     const cell = x => { let s = x == null ? '' : String(x); if (typeof x === 'string' && /^[=+\-@\t\r]/.test(s)) s = "'" + s; return /[",;\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
     const rows = [H];
     for (const d of Object.keys(days).sort()) {
       const x = days[d], f = x.factors || {};
       for (const m of meals(x)) { const e = effective(x, m.id), n = e?.nutrition || {};
-        rows.push([d, 'meal', m.time, m.type, m.text, m.portion, '', e?.ingredients.map(i => i.name + (i.source === 'assumed' ? ' (assumed)' : '')).join('; '), e?.triggers.map(t => `${t.trigger}: ${t.ingredient} (${t.level})`).join('; '), n.kcal, n.protein, n.carbs, n.fat, n.fibre]); }
+        rows.push([d, 'meal', m.time, m.type, m.text, m.portion, '', e?.ingredients.map(i => i.name + (i.source === 'assumed' ? ' (assumed)' : '')).join('; '), e?.triggers.map(t => `${t.trigger}: ${t.ingredient} (${t.level})`).join('; '), n.kcal, n.protein, n.carbs, n.fat, n.fibre, m.lactase === true ? 'yes' : m.lactase === false ? 'no' : '', m.lactase === true ? m.lactaseAmount : '']); }
       for (const p of PERIODS) if (bloat(x, p.id) != null) rows.push([d, 'gas', '', p.label + ' ' + p.hours, '', '', bloat(x, p.id)]);
       if (x.worstTime) rows.push([d, 'worst gas', x.worstTime]);
       for (const s of symptoms(x)) rows.push([d, 'symptom', s.time, s.name, '', '', s.severity]);
