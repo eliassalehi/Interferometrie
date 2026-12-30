@@ -69,7 +69,7 @@ function drawToday() {
   if (!dayHead()) return; const isToday = S.date === today(), dd = day(), known = store.loaded(S.date);
   const b = E.logicalToday() !== E.dateStr(new Date()) && isToday ? `<p class="quiet">It’s after midnight. Entries still belong to ${nice(S.date, { weekday: 'long' })} until 06:00.</p>` : '';
   view.innerHTML = conflictBox() + backupBox() + (known ? '' : '<p class="quiet">Showing the copy on this device while your entries load.</p>') + b +
-    `<section id="s-meals">${mealsHtml(dd)}</section><section id="s-sym">${symHtml(dd)}</section><section id="s-fac">${facHtml(dd)}</section>`;
+    `<section id="s-meals">${mealsHtml(dd)}</section><section id="s-sym">${symHtml(dd)}</section><section id="s-sleep">${sleepHtml(dd)}</section><section id="s-fac">${facHtml(dd)}</section>`;
 }
 const conflictBox = () => S.conflicts.map((e, i) => `<div class="note"><p><b>Unsaved changes found on this device${/days/.test(e.path) ? ' for ' + nice(e.path.slice(-10)) : ''}.</b> This record was changed later from somewhere else. Which should be kept?</p><div class="row"><button data-act="conflict" data-i="${i}" data-v="1">Add my unsaved changes</button><button class="link" data-act="conflict" data-i="${i}" data-v="">Discard them</button></div></div>`).join('');
 function backupBox() {
@@ -119,16 +119,29 @@ function symHtml(dd) {
   ${list.map(s => `<div class="card"><div class="row between"><b>${cap(esc(s.name))}</b><button class="link danger" data-act="del" data-k="symptoms" data-id="${esc(s.id)}">Delete</button></div><div class="row"><button class="grow ${s.severity == null ? '' : 'v' + bucket(s.severity)}" id="s-${esc(s.id)}" data-act="pad" data-k="s-${esc(s.id)}" aria-expanded="${S.pad === 's-' + s.id}">${s.severity == null ? 'Set severity' : 'Severity ' + s.severity}</button><input class="grow" type="time" aria-label="Time of ${esc(s.name)}" id="st-${esc(s.id)}" data-f="stime" data-k="symptoms" data-id="${esc(s.id)}" value="${esc(s.time || '')}"></div>${pad('s-' + s.id, s.severity, cap(s.name) + ' severity')}${s.time ? lateNote(s.time) : '<p class="quiet">Without a time, this can’t be linked to a meal.</p>'}</div>`).join('')}
   <div class="chips">${[...E.SYMPTOMS, ...own].map(n => `<button data-act="add-sym" data-v="${esc(n)}">${cap(esc(n))}</button>`).join('')}<button data-act="own-sym">My own…</button>${list.length ? '' : `<button data-act="none-sym" id="none-sym" aria-pressed="${dd.noOther === true}">None today</button>`}</div>
   ${list.length ? '' : '<p class="quiet">“None today” tells the report you had no other symptoms. Left blank, the day counts as not filled in.</p>'}
-  <h3>Stool, Bristol type</h3>${st.map(s => `<div class="row" style="margin-bottom:8px"><b>Type ${esc(s.type)}</b><input class="grow" type="time" aria-label="Time" id="st-${esc(s.id)}" data-f="stime" data-k="stools" data-id="${esc(s.id)}" value="${esc(s.time || '')}"><button class="link danger" data-act="del" data-k="stools" data-id="${esc(s.id)}">Delete</button></div>`).join('')}
-  ${S.pad === 'stool' ? `<div>${BRISTOL.map((t, i) => `<button class="item" data-act="add-stool" data-v="${i + 1}"><span><b>${i + 1}</b> &nbsp;${t}</span></button>`).join('')}<button class="link" data-act="pad" data-k="stool">Close</button></div>` : '<button data-act="pad" data-k="stool">Add stool</button>'}
+  <h2 style="margin-top:26px">Stool</h2>
+  ${st.map(s => { const x = `data-id="${esc(s.id)}"`; return `<div class="card"><div class="row between"><b>Type ${esc(s.type)}: ${BRISTOL[s.type - 1]?.toLowerCase() || ''}</b><button class="link danger" data-act="del" data-k="stools" ${x}>Delete</button></div>
+  <div class="field num"><label for="st-${esc(s.id)}">Time</label><input type="time" id="st-${esc(s.id)}" data-f="stime" data-k="stools" ${x} value="${esc(s.time || '')}"></div>
+  <div class="field full"><span>How it passed</span>${segs('st-ease', [['easy', 'Easy'], ['straining', 'Straining'], ['urgent', 'Urgent']], s.ease, x)}</div>
+  <div class="field"><span>Felt fully emptied?</span>${segs('st-emptied', [[true, 'Yes'], [false, 'No']], s.emptied, x)}</div></div>`; }).join('')}
+  ${S.pad === 'stool' ? `<p class="quiet">Pick the closest type (Bristol scale). 3 and 4 are typical.</p><div>${BRISTOL.map((t, i) => `<button class="item" data-act="add-stool" data-v="${i + 1}"><span><b>${i + 1}</b> &nbsp;${t}</span></button>`).join('')}<button class="link" data-act="pad" data-k="stool">Close</button></div>` : '<button data-act="pad" data-k="stool">Add stool</button>'}
   ${gone.map(([k, id, n]) => `<p class="quiet">Deleted: ${esc(n)} <button class="link" data-act="restore" data-k="${k}" data-id="${esc(id)}">Restore</button></p>`).join('')}`;
 }
 const BRISTOL = ['Separate hard lumps', 'Lumpy sausage', 'Sausage with cracks', 'Smooth, soft sausage', 'Soft blobs, clear edges', 'Mushy, ragged edges', 'Watery, no solid pieces'];
+const hm = h => { const m = Math.round(h * 60), r = m % 60; return `${Math.floor(m / 60)} h${r ? ` ${r} min` : ''}`; };
+function sleptText(f) { const h = E.inBed(f); return h == null ? 'Fill in both times to see how long.' : h > 16 ? `That makes ${hm(h)}, so it isn’t used. Please check both times.` : `${hm(h)} in bed.`; }
+function sleepHtml(dd) {
+  const f = dd.factors || {}, prev = nice(E.addDays(S.date, -1), { weekday: 'long' }), cur = nice(S.date, { weekday: 'long' });
+  return `<h2>Sleep</h2><p class="quiet">The night from ${prev} to ${cur}</p>
+  <div class="field num"><label for="bed">Went to bed</label><input type="time" id="bed" data-f="bed" value="${esc(f.bed || '')}"></div>
+  <div class="field num"><label for="wake">Woke up</label><input type="time" id="wake" data-f="wake" value="${esc(f.wake || '')}"></div>
+  <p class="quiet" id="slept" role="status">${sleptText(f)}</p>
+  <div class="field num"><label for="sleep">Hours actually slept<small>Optional, if you lay awake</small></label><input id="sleep" data-f="sleep" inputmode="decimal" autocomplete="off" placeholder="7.5" value="${esc(f.sleep ?? '')}"></div>`;
+}
 function facHtml(dd) {
-  const f = dd.factors || {}, n = Object.values(f).filter(x => x != null && x !== '').length, yn = (k, l, s) => `<div class="field"><span>${l}${s ? `<small>${s}</small>` : ''}</span>${segs('fac', [[true, 'Yes'], [false, 'No']], f[k], `data-k="${k}"`)}</div>`, flags = E.redFlags({ [S.date]: dd });
+  const f = dd.factors || {}, n = Object.entries(f).filter(([k, x]) => !['sleep', 'bed', 'wake'].includes(k) && x != null && x !== '').length, yn = (k, l, s) => `<div class="field"><span>${l}${s ? `<small>${s}</small>` : ''}</span>${segs('fac', [[true, 'Yes'], [false, 'No']], f[k], `data-k="${k}"`)}</div>`, flags = E.redFlags({ [S.date]: dd });
   return `<details id="factors"><summary>Other factors<small>${n ? n + ' filled in' : 'Optional'}</small></summary>
   <div class="field"><span>Stress</span><button id="f-stress" class="${f.stress == null ? '' : 'v' + bucket(f.stress)}" data-act="pad" data-k="f-stress" aria-expanded="${S.pad === 'f-stress'}">${f.stress ?? 'Not filled in'}</button>${pad('f-stress', f.stress, 'Stress')}</div>
-  <div class="field"><label for="sleep">Hours of sleep<small>The night before this day</small></label><input id="sleep" data-f="sleep" inputmode="decimal" placeholder="7.5" value="${esc(f.sleep ?? '')}"></div>
   <div class="field full"><span>Exercise</span>${segs('fac', [['none', 'None'], ['light', 'Light'], ['moderate', 'Moderate'], ['hard', 'Hard']], f.exercise, 'data-k="exercise"')}</div>
   ${yn('meds', 'Medication or supplements')}<div class="field full"><input id="medsText" data-f="medsText" aria-label="Which medication or supplements" placeholder="Which, and when" value="${esc(f.medsText || '')}"></div>
   ${yn('period', 'Period')}${yn('illness', 'Illness')}
@@ -324,6 +337,7 @@ const A = {
   'own-sym': () => { dialog('<h2>Add your own symptom</h2><input id="own" aria-label="Symptom" maxlength="40"><div class="row"><button class="main grow" id="ok">Add</button><button class="link" id="no">Cancel</button></div>'); $('no').onclick = closeDlg; $('ok').onclick = () => { const n = E.cleanName($('own').value); closeDlg(); if (!n) return; const c = settings().custom || []; if (!E.SYMPTOMS.includes(n) && !c.includes(n)) store.edit(store.root, { v: E.VERSION, custom: [...c, n] }); addSym(n); }; },
   'add-stool': b => { edit({ stools: { [uid('b')]: { type: +b.dataset.v, time: S.date === today() ? nowT() : null, createdAt: Date.now() } } }); S.pad = null; render(); },
   del: async b => { const { k, id } = b.dataset, date = S.date, what = { meals: 'meal', symptoms: 'symptom', stools: 'stool entry' }[k]; if (!await ask(`Delete this ${what}?`, 'You can undo it or restore it later.', 'Delete', true)) return; edit({ [k]: { [id]: { deleted: true } } }, date); S.open = null; render(); toast(`Deleted the ${what}.`, () => edit({ [k]: { [id]: { deleted: false } } }, date)); },
+  'st-ease': b => { const { id, v } = b.dataset; edit({ stools: { [id]: { ease: day().stools[id].ease === v ? null : v } } }); render(); }, 'st-emptied': b => { const { id } = b.dataset, v = b.dataset.v === 'true'; edit({ stools: { [id]: { emptied: day().stools[id].emptied === v ? null : v } } }); render(); },
   restore: b => { edit({ [b.dataset.k]: { [b.dataset.id]: { deleted: false } } }); render(); },
   fac: b => { const k = b.dataset.k, raw = b.dataset.v, v = raw === 'true' ? true : raw === 'false' ? false : raw; edit({ factors: { [k]: day().factors?.[k] === v ? null : v } }); render(); },
   period: b => { S.period = b.dataset.v; render(); }, create: createReport, 'rep-stop': () => { S.repJob?.ctl.abort(); }, 'rep-open': b => { S.report = b.dataset.v; render(); scrollTo(0, 0); }, 'rep-back': () => { S.report = null; render(); scrollTo(0, 0); }, 'rep-load': () => { S.reports = null; render(); },
@@ -346,6 +360,7 @@ view.addEventListener('input', ev => {
 view.addEventListener('change', ev => {
   const t = ev.target, { f, id, k } = t.dataset, v = E.minutes(t.value) == null ? null : t.value;
   if (f === 'time') { if (S.draft?.id === id) S.draft.edited = true; setMeal(id, { time: v }); dirty = true; } else if (f === 'stime') { edit({ [k]: { [id]: { time: v } } }); dirty = true; } else if (f?.startsWith('cal-')) { if (calInput(f.slice(4), t.value) === false) toast('That value looks out of range, so it was not saved.'); dirty = true; } else if (f === 'worst') edit({ worstTime: v });
+  else if (f === 'bed' || f === 'wake') { edit({ factors: { [f]: v } }); $('slept').textContent = sleptText(day().factors); }
   else if (f === 'sleep' && t.value.trim() && !(Number(t.value.replace(',', '.')) <= 24)) toast('Enter hours of sleep from 0 to 24.');
 });
 $('head').addEventListener('change', ev => { if (ev.target.id === 'pick' && ev.target.value) openDay(ev.target.value); });

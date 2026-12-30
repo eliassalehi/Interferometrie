@@ -79,6 +79,11 @@
     try { const [t, ty, , p] = JSON.parse(a.sig), [t2, ty2, , p2] = JSON.parse(mealSig(m)); return t === t2 && ty === ty2 && p === p2; } catch { return false; } };
   const analysisState = day => { const ms = meals(day); if (!ms.length) return 'empty';
     const s = ms.map(m => mealState(day, m)); return s.every(x => x === 'ok') ? 'ok' : s.includes('stale') ? 'stale' : 'none'; };
+  /* Sleep is the night BEFORE the day it is stored on. Hours I typed win over bed and wake times.
+     More than 16 hours is almost always a mixed-up time, so it is not used. */
+  const inBed = f => { const b = minutes(f?.bed), w = minutes(f?.wake); return b == null || w == null || b === w ? null : (w - b + 1440) % 1440 / 60; };
+  const sleepHours = f => { if (isNum(f?.sleep)) return f.sleep; const h = inBed(f); return h == null || h > 16 ? null : r2(h); };
+  const stoolWords = s => [`type ${s.type}`, s.ease, s.emptied === true ? 'fully emptied' : s.emptied === false ? 'not fully emptied' : ''].filter(Boolean).join(', ');
   const hasEntries = day => !!day && (meals(day).length > 0 || worst(day) != null || symptoms(day).length > 0 || stools(day).length > 0 ||
     day.noOther === true || Object.values(day.factors || {}).some(x => x != null && x !== ''));
   const complete = day => meals(day).length > 0 && PERIODS.every(p => bloat(day, p.id) != null);
@@ -344,9 +349,11 @@ Reply with only this JSON, one entry per meal and the same ids:
     /* the other factors, one value per day */
     const D = inside.map(([d, x]) => ({ d, x, y: dayOutcome(x), f: x.factors || {} })).filter(r => r.y != null);
     const num = (k) => D.filter(r => isNum(r.f[k])), factors = [];
-    const st = num('stress'), sl = num('sleep'), ys = a => a.map(r => r.y);
+    const st = num('stress'), sl = D.map(r => ({ y: r.y, h: sleepHours(r.f) })).filter(r => r.h != null), ys = a => a.map(r => r.y);
     factors.push({ ...split('Stress', ys(st.filter(r => r.f.stress >= 6)), ys(st.filter(r => r.f.stress < 6)), '6 or more', '5 or less'), r: corr(st.map(r => r.f.stress), ys(st)) });
-    factors.push({ ...split('Sleep', ys(sl.filter(r => r.f.sleep < 7)), ys(sl.filter(r => r.f.sleep >= 7)), 'under 7 h', '7 h or more'), r: corr(sl.map(r => r.f.sleep), ys(sl)) });
+    factors.push({ ...split('Sleep', ys(sl.filter(r => r.h < 7)), ys(sl.filter(r => r.h >= 7)), 'under 7 h', '7 h or more'), r: corr(sl.map(r => r.h), ys(sl)) });
+    const bt = D.map(r => ({ y: r.y, m: minutes(r.f.bed) })).filter(r => r.m != null).map(r => ({ y: r.y, m: (r.m + 720) % 1440 }));   // counted from noon, so midnight is 720
+    if (bt.length) factors.push({ ...split('Bedtime the night before', ys(bt.filter(r => r.m >= 720)), ys(bt.filter(r => r.m < 720)), 'midnight or later', 'before midnight'), r: corr(bt.map(r => r.m), ys(bt)) });
     const ex = D.filter(r => r.f.exercise);
     factors.push(split('Exercise', ys(ex.filter(r => r.f.exercise !== 'none')), ys(ex.filter(r => r.f.exercise === 'none')), 'some', 'none'));
     for (const [k, l] of [['period', 'Period'], ['illness', 'Illness'], ['meds', 'Medication or supplements']]) {
@@ -411,8 +418,8 @@ Reply with only this JSON, one entry per meal and the same ids:
       bits.push('food: ' + (meals(x).map(m => { const e = usable(x, m) ? effective(x, m.id) : null;
         return `${m.time || '?'} ${m.type}${m.portion ? ' (' + m.portion + ')' : ''} ` + (e ? e.ingredients.map(i => i.name).join(', ') + (e.triggers.length ? ' [' + [...new Set(e.triggers.map(t => t.trigger + ' ' + t.level))].join(', ') + ']' : '') : 'not analysed: ' + m.text.slice(0, 120)) + (m.lactase === true ? ' {lactase taken' + (m.lactaseAmount ? ': ' + m.lactaseAmount.slice(0, 40) : '') + '}' : m.lactase === false ? ' {no lactase}' : e?.triggers.some(t => t.trigger === 'lactose') ? ' {lactase not answered}' : ''); }).join('; ') || 'not logged'));
       const s = symptoms(x); bits.push('other symptoms: ' + (s.length ? s.map(y => `${y.name} ${y.severity ?? '?'}/10 ${y.time || ''}`.trim()).join(', ') : x.noOther ? 'none' : 'not filled in'));
-      const t = stools(x); if (t.length) bits.push('stool: ' + t.map(y => `type ${y.type} ${y.time || ''}`.trim()).join(', '));
-      const o = []; if (isNum(f.stress)) o.push('stress ' + f.stress); if (isNum(f.sleep)) o.push('sleep ' + f.sleep + 'h'); if (f.exercise) o.push('exercise ' + f.exercise);
+      const t = stools(x); if (t.length) bits.push('stool: ' + t.map(y => `${y.time || '?'} ${stoolWords(y)}`).join('; '));
+      const o = []; if (isNum(f.stress)) o.push('stress ' + f.stress); if (sleepHours(f) != null) o.push('slept ' + sleepHours(f) + 'h the night before'); if (f.bed || f.wake) o.push(`bed ${f.bed || '?'} up ${f.wake || '?'}`); if (f.exercise) o.push('exercise ' + f.exercise);
       for (const k of ['period', 'illness', 'meds']) if (typeof f[k] === 'boolean') o.push(`${k} ${f[k] ? 'yes' : 'no'}`); if (f.medsText) o.push('meds: ' + f.medsText.slice(0, 100)); if (f.note) o.push('note: ' + f.note.slice(0, 400));
       if (o.length) bits.push(o.join(', ')); return bits.join(' | ');
     }).join('\n');
@@ -552,8 +559,8 @@ Reply with only this JSON:
       if (x.worstTime) rows.push([d, 'worst gas', x.worstTime]);
       for (const s of symptoms(x)) rows.push([d, 'symptom', s.time, s.name, '', '', s.severity]);
       if (x.noOther && !symptoms(x).length) rows.push([d, 'symptom', '', 'no other symptoms']);
-      for (const s of stools(x)) rows.push([d, 'stool', s.time, 'Bristol type', '', '', s.type]);
-      if (isNum(f.stress)) rows.push([d, 'factor', '', 'stress', '', '', f.stress]); if (isNum(f.sleep)) rows.push([d, 'factor', '', 'sleep hours', '', '', f.sleep]);
+      for (const s of stools(x)) rows.push([d, 'stool', s.time, 'Bristol type', stoolWords(s).split(', ').slice(1).join(', '), '', s.type]);
+      if (isNum(f.stress)) rows.push([d, 'factor', '', 'stress', '', '', f.stress]); if (f.bed) rows.push([d, 'sleep', f.bed, 'went to bed (night before)']); if (f.wake) rows.push([d, 'sleep', f.wake, 'woke up']); if (sleepHours(f) != null) rows.push([d, 'factor', '', 'sleep hours', '', '', sleepHours(f)]);
       if (f.exercise) rows.push([d, 'factor', '', 'exercise', f.exercise]);
       for (const k of ['meds', 'period', 'illness']) if (typeof f[k] === 'boolean' || (k === 'meds' && f.medsText)) rows.push([d, 'factor', '', k === 'meds' ? 'medication or supplements' : k, k === 'meds' ? f.medsText || '' : '', '', typeof f[k] === 'boolean' ? (f[k] ? 'yes' : 'no') : '']);
       if (f.note) rows.push([d, 'note', '', '', f.note]);
@@ -562,6 +569,6 @@ Reply with only this JSON:
   }
 
   globalThis.IBS = { VERSION, PERIODS, MEAL_TYPES, TRIGGERS, SYMPTOMS, LEVELS, WINDOWS, MIN_N, isObj, clone, merge, equal, dateStr, validDate, dayNo, addDays, logicalToday, minutes, dayMinutes, periodOf,
-    live, meals, symptoms, stools, bloat, worst, mealSig, mealState, analysisState, hasEntries, complete, usable, cleanName, keyOf, effective, foodPrompt, readFood, bloatObs, stats, redFlags, mealEnergy, dayEnergy, weightOf, energyGoal, versus, weightDrop, dailyLog, reportPrompt, readReport,
+    live, meals, symptoms, stools, inBed, sleepHours, stoolWords, bloat, worst, mealSig, mealState, analysisState, hasEntries, complete, usable, cleanName, keyOf, effective, foodPrompt, readFood, bloatObs, stats, redFlags, mealEnergy, dayEnergy, weightOf, energyGoal, versus, weightDrop, dailyLog, reportPrompt, readReport,
     makeBackup, readBackup, planImport, toCSV };
 })();

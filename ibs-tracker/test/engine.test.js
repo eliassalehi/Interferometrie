@@ -90,6 +90,14 @@ test('calories: uncounted meals are never 0; my figure wins; weight loss warning
   e = I.dayEnergy({ ...day, corrections: { a: { kcal: 650 }, c: { kcal: 0 } } }); A.equal(e.total, 650); A.equal(e.missing, 1); A.equal(I.hasEntries({ weight: 60 }), false);
   const w = { '2026-01-01': { weight: 80 }, '2026-03-01': { weight: 75.5 } }; A.equal(I.weightDrop(w, 'keep').pct, 6); A.equal(I.weightDrop(w, 'slow'), null); A.equal(I.weightDrop({ ...w, '2026-03-01': { weight: 78 } }), null); A.match(I.toCSV(w), /weight,,kg,,,75.5/);
 });
+test('sleep times and stool quality', () => {
+  A.equal(I.sleepHours({ bed: '23:15', wake: '07:00' }), 7.75); A.equal(I.sleepHours({ bed: '00:30', wake: '07:00' }), 6.5); A.equal(I.sleepHours({ bed: '23:15', wake: '07:00', sleep: 5 }), 5); A.equal(I.sleepHours({ sleep: 0 }), 0);
+  A.equal(I.sleepHours({ bed: '11:00', wake: '07:00' }), null, '20 h is a mix-up'); for (const f of [undefined, {}, { bed: '23:00' }, { wake: '07:00' }]) A.equal(I.sleepHours(f), null);
+  const d = fakeDays(40); let i = 0; for (const x of Object.values(d)) { x.factors = i++ % 2 ? { bed: '00:30', wake: '06:00' } : { bed: '22:30', wake: '07:00' }; }
+  const f = S(d).factors, sl = f.find(x => x.label === 'Sleep'), bt = f.find(x => x.label.startsWith('Bedtime')); A.ok(sl.enough && bt.enough); A.equal(sl.nHigh, bt.nHigh); A.ok(!S(fakeDays(40)).factors.some(x => x.label.startsWith('Bedtime')));
+  const x = { factors: { bed: '23:15', wake: '07:00' }, stools: { a: { type: 6, time: '08:10', ease: 'urgent', emptied: false }, b: { type: 4 } } }; A.ok(I.hasEntries({ factors: { bed: '23:15' } }));
+  A.match(I.dailyLog({ '2026-01-05': x }, '2026-01-05', '2026-01-05'), /stool: 08:10 type 6, urgent, not fully emptied; \? type 4 \| slept 7.75h the night before, bed 23:15 up 07:00/); const c = I.toCSV({ '2026-01-05': x }); A.match(c, /stool,08:10,Bristol type,"?urgent, not fully emptied"?,,6/); A.match(c, /sleep,23:15,went to bed/);
+});
 test('csv', () => { const c = I.toCSV({ '2026-01-01': { meals: { a: { type: 'lunch', time: '12:00', text: '=1+1, "x"' } }, bloating: { morning: 0 } } }); A.match(c, /"'=1\+1, ""x"""/); A.match(c, /Morning 06–11,,,0/); });
 test('other symptoms: only known days count, garlic shows for bloating', () => { const o = S(fakeDays(60)).other[0]; A.equal(o.name, 'bloating'); A.ok(o.enough); A.ok(['garlic', 'fructans'].includes(o.rows[0].name)); });
 test('report prompt stays well under the size limit for a year', () => { const d = fakeDays(365), st = S(d), p = I.reportPrompt(st, I.dailyLog(d, st.from, st.to)); A.ok(Buffer.byteLength(p) < 200000, '' + p.length); A.ok(JSON.stringify(st).length < 150000); });
