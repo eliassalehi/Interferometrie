@@ -3,7 +3,7 @@
 A private, single-user IBS diary that runs as a Claude artifact (slug `d8fa2891-f55c-4b80-9992-6c82635bd935`).
 Always update that artifact; never create a second one, because the diary's data belongs to it.
 
-- `app/` is exactly what is published: `engine.js` (statistics, prompts, import, CSV), `store.js` (saving), `report.js` (report and PDF), `app.js` (screens).
+- `app/` is exactly what is published: `engine.js` (statistics, prompts, import, CSV), `store.js` (saving), `report.js` (report and PDF), `calories.js` (calories and weight), `app.js` (screens).
 - Capabilities: `db`, `user`, `sample`, `downloads`, `ui`. Data lives in `data/users/<id>/ibs` (settings), `/days/<date>`, `/reports/<id>`.
 
 ## Rules to keep

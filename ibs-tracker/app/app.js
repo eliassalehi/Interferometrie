@@ -43,10 +43,10 @@ function release() { pressed = false; if (dirty && !typing()) render(); }
 function refresh() { if (typing() || pressed) { dirty = true; return; } render(); }          // for changes that arrive from outside
 view.addEventListener('focusout', () => setTimeout(() => { if (dirty && !typing() && !pressed) render(); }, 150));
 function render() {
-  dirty = false; const f = document.activeElement?.id, y = scrollY, open = new Set([...view.querySelectorAll('details[open]')].map(d => d.id));
+  $('cal-btn').toggleAttribute('aria-current', S.tab === 'cal'); dirty = false; const f = document.activeElement?.id, y = scrollY, open = new Set([...view.querySelectorAll('details[open]')].map(d => d.id));
   for (const t of ['today', 'history', 'report']) { const b = $('tab-' + t); t === S.tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'); }
   if (S.fatal) { $('head').innerHTML = ''; view.innerHTML = `<div class="note"><p><b>Your log can’t be opened here.</b></p><p>${esc(S.fatal)}</p></div>`; return; }
-  ({ today: drawToday, history: drawHistory, report: drawReport })[S.tab]();
+  ({ today: drawToday, history: drawHistory, report: drawReport, cal: drawCal })[S.tab]();
   for (const d of view.querySelectorAll('details')) if (open.has(d.id)) d.open = true;
   if (f && document.activeElement?.id !== f) $(f)?.focus({ preventScroll: true });
   scrollTo(0, y); status();
@@ -56,12 +56,17 @@ function render() {
 const pad = (key, v, label) => S.pad !== key ? '' : `<div class="padbox" role="group" aria-label="${esc(label)}"><p>${esc(label)}, 0 to 10</p>${[...Array(11).keys()].map(n => `<button id="${key}-${n}" class="v${bucket(n)}" data-act="score" data-k="${key}" data-v="${n}">${n}</button>`).join('')}<button data-act="score" data-k="${key}" data-v="">${v == null ? 'Close' : 'Clear'}</button></div>`;
 const segs = (act, list, cur, extra = '') => `<div class="seg">${list.map(([v, l]) => `<button id="${act}-${extra.replace(/\W/g, '')}-${v}" data-act="${act}" data-v="${v}" ${extra} aria-pressed="${String(cur) === String(v) && cur != null}">${l}</button>`).join('')}</div>`;
 
-function drawToday() {
-  const isToday = S.date === today(), dd = day();
+/* The date bar, and what to show while a day is not there yet. Returns true when the day can be drawn. */
+function dayHead() {
+  const isToday = S.date === today();
   $('head').innerHTML = `<div class="dates"><button data-act="step" data-v="-1" id="prev" aria-label="Previous day">‹</button><label>${nice(S.date, { weekday: 'short', day: 'numeric', month: 'long' })}<small>${isToday ? 'Today' : S.date === E.addDays(today(), -1) ? 'Yesterday' : S.date.slice(0, 4)}, tap to change</small><input type="date" id="pick" aria-label="Choose a day" max="${today()}" value="${S.date}"></label><button data-act="step" data-v="1" id="next" aria-label="Next day" ${S.date >= today() ? 'disabled' : ''}>›</button></div>`;
   if (!store) return void (view.innerHTML = `<p class="quiet pad">${S.slow ? 'This is taking longer than usual. Check your connection and that you are signed in to Claude.' : 'Opening your log…'}</p>`);
   const known = store.loaded(S.date);
   if (!known && !store.view(store.day(S.date))) return void (view.innerHTML = store.loadError || S.dayErr ? `<div class="note"><p><b>This day could not be loaded.</b> Nothing was changed.</p><button data-act="reload-day">Try again</button></div>` : `<p class="quiet pad">${S.slow ? 'Your entries can’t be reached yet. Still trying.' : 'Loading this day…'}</p>`);
+  return true;
+}
+function drawToday() {
+  if (!dayHead()) return; const isToday = S.date === today(), dd = day(), known = store.loaded(S.date);
   const b = E.logicalToday() !== E.dateStr(new Date()) && isToday ? `<p class="quiet">It’s after midnight. Entries still belong to ${nice(S.date, { weekday: 'long' })} until 06:00.</p>` : '';
   view.innerHTML = conflictBox() + backupBox() + (known ? '' : '<p class="quiet">Showing the copy on this device while your entries load.</p>') + b +
     `<section id="s-meals">${mealsHtml(dd)}</section><section id="s-sym">${symHtml(dd)}</section><section id="s-fac">${facHtml(dd)}</section>`;
@@ -93,7 +98,7 @@ function mealsHtml(dd) {
   ${gone.map(([id, m]) => `<p class="quiet">Deleted: ${esc((m.text || '').slice(0, 40))} <button class="link" data-act="restore" data-k="meals" data-id="${esc(id)}">Restore</button></p>`).join('')}`;
 }
 function analysisHtml(dd, m) {
-  const e = E.effective(dd, m.id), st = E.mealState(dd, m); if (!e) return ''; const id = `data-id="${esc(m.id)}"`, n = e.nutrition || {};
+  const e = E.effective(dd, m.id), st = E.mealState(dd, m); if (!e) return ''; const id = `data-id="${esc(m.id)}"`;
   return `<div class="an">${st === 'stale' ? '<p><b>Out of date:</b> <span class="quiet">you edited this meal after the analysis.</span></p>' : ''}
   ${e.questions.map((q, i) => `<div class="note"><p>${esc(q)}</p><div class="row"><input class="grow" id="ans-${esc(m.id)}-${i}" aria-label="${esc(q)}" placeholder="Your answer"><button data-act="answer" ${id} data-i="${i}">Add to meal</button></div></div>`).join('')}
   ${m.lactase == null && e.triggers.some(t => t.trigger === 'lactose' && t.level !== 'low') ? `<div class="field"><span>Contains lactose. Lactase taken?</span>${segs('lactase', [[true, 'Yes'], [false, 'No']], null, id)}</div>` : ''}
@@ -101,7 +106,7 @@ function analysisHtml(dd, m) {
   ${e.triggers.map(t => `<button class="trig" data-act="fix-trig" ${id} data-k="${esc(t.key)}"><span><em>${cap(esc(t.trigger))}</em> from ${esc(t.ingredient)}</span><span>${cap(esc(t.level))}</span><small>${t.mine ? 'Corrected by you' : 'Confidence: ' + esc(t.confidence)}</small></button>`).join('')}
   <button class="link" data-act="fix-trig" ${id} data-k="">Add trigger</button>
   <h4>Ingredients. Outlined ones are assumed. Tap to correct.</h4><div class="chips">${e.ingredients.map(i => `<button class="${i.source === 'assumed' ? 'assumed' : ''}" data-act="fix-ing" ${id} data-k="${esc(i.key)}">${esc(i.name)}${i.source === 'assumed' ? '<span hidden> (assumed)</span>' : ''}${i.mine ? ' ✓' : ''}</button>`).join('')}<button class="link" data-act="fix-ing" ${id} data-k="">Add</button></div>
-  ${n.kcal != null ? `<p class="quiet">Rough estimate: ${esc(n.kcal)} kcal, protein ${esc(n.protein ?? '?')} g, carbohydrate ${esc(n.carbs ?? '?')} g, fat ${esc(n.fat ?? '?')} g, fibre ${esc(n.fibre ?? '?')} g</p>` : ''}</details></div>`;
+  </details></div>`;
 }
 
 function symHtml(dd) {
@@ -182,7 +187,7 @@ async function createReport() {
     say('Claude is reading the results…');
     const reply = await sample.json(E.reportPrompt(stats, log), { modelTier: 'complex', cache: false, signal: ctl.signal, onText: () => S.repJob?.text !== 'Claude is writing…' && say('Claude is writing…') });
     const ai = E.readReport(reply, stats, log), id = uid('r'), inPeriod = Object.fromEntries(inside.map(d => [d, days[d]]));
-    store.edit(store.report(id), { v: E.VERSION, id, createdAt: Date.now(), period: S.period, stats, ai, flags: E.redFlags(inPeriod) }, { now: true });
+    store.edit(store.report(id), { v: E.VERSION, id, createdAt: Date.now(), period: S.period, stats, ai, flags: [...E.redFlags(inPeriod), ...(w => w ? [{ id: 'weight', label: `Weight down ${w.pct}% without weight loss being your aim`, dates: [w.from, w.to] }] : [])(E.weightDrop(inPeriod, settings().calorie?.aim))] }, { now: true });
     S.repJob = null; if (S.tab === 'report') { S.report = id; document.activeElement?.blur(); render(); scrollTo(0, 0); } else toast('Your report is ready.');
   } catch (e) { const m = claudeErr(e); stop(m && m + ' Your entries are safe.'); }
 }
@@ -296,6 +301,8 @@ $('import-file').onchange = async ev => {
   show();
 };
 
+const { drawCal, calInput, calActions } = Calories({ S, E, $, view, esc, nice, day, settings, today, edit, segs, cap, dialog, closeDlg, toast, dayHead, refresh, render: () => render(), store: () => store });
+
 /* ---------- actions ---------- */
 function commitDraft(text) { const { id, edited, guessed, ...m } = S.draft; if (!edited && S.date === today()) m.time = nowT(); S.draft = null; S.open = id; edit({ meals: { [id]: { ...m, text } } }); }
 function setMeal(id, patch) { if (S.draft?.id === id) Object.assign(S.draft, patch); else edit({ meals: { [id]: patch } }); }
@@ -322,7 +329,7 @@ const A = {
   period: b => { S.period = b.dataset.v; render(); }, create: createReport, 'rep-stop': () => { S.repJob?.ctl.abort(); }, 'rep-open': b => { S.report = b.dataset.v; render(); scrollTo(0, 0); }, 'rep-back': () => { S.report = null; render(); scrollTo(0, 0); }, 'rep-load': () => { S.reports = null; render(); },
   'rep-del': async () => { const id = S.report; if (!await ask('Delete this report?', 'You can undo it or restore it later.', 'Delete', true)) return; store.edit(store.report(id), { deleted: true }); S.report = null; render(); toast('Deleted the report.', () => store.edit(store.report(id), { deleted: false })); }, 'rep-restore': b => { store.edit(store.report(b.dataset.v), { deleted: false }); render(); },
   pdf: async b => { b.disabled = true; const r = store.view(store.report(S.report)); try { const f = await Report.pdf(r); await save(`food-report-${E.dateStr(new Date(r.createdAt))}.pdf`, f); } catch { toast('The PDF could not be made. Check your connection, then try again.'); } b.disabled = false; },
-  data: () => store && dataMenu(), export: () => exportAs('json'), snooze: () => { S.snooze = true; render(); }, retry: () => store.retry(), conflict: b => { const e = S.conflicts.splice(+b.dataset.i, 1)[0]; store.resolve(e, !!b.dataset.v); render(); },
+  data: () => store && dataMenu(), cal: () => { S.tab = 'cal'; S.report = null; render(); scrollTo(0, 0); }, ...calActions, export: () => exportAs('json'), snooze: () => { S.snooze = true; render(); }, retry: () => store.retry(), conflict: b => { const e = S.conflicts.splice(+b.dataset.i, 1)[0]; store.resolve(e, !!b.dataset.v); render(); },
 };
 function addSym(name) { const id = uid('s'); edit({ noOther: null, symptoms: { [id]: { name, severity: null, time: S.date === today() ? nowT() : null, createdAt: Date.now() } } }); S.pad = 's-' + id; render(); showPad(); }
 /* Keep the score buttons clear of the bottom bar. */
@@ -331,13 +338,14 @@ document.addEventListener('click', ev => { const b = ev.target.closest('[data-ac
 view.addEventListener('input', ev => {
   const t = ev.target, { f, id } = t.dataset, v = t.value;
   if (f === 'text') { if (S.draft?.id === id) { if (v.trim()) commitDraft(v); } else if (v.trim()) edit({ meals: { [id]: { text: v } } }); }
+  else if (f?.startsWith('cal-')) calInput(f.slice(4), v);
   else if (f === 'lac') setMeal(id, { lactaseAmount: v.trim() || null });
   else if (f === 'note' || f === 'medsText') { edit({ factors: { [f]: v || null } }); $('flag').innerHTML = flagHtml(E.redFlags({ [S.date]: day() })); }
   else if (f === 'sleep') { const n = v.trim() === '' ? null : Number(v.replace(',', '.')); if (n === null || (n >= 0 && n <= 24)) edit({ factors: { sleep: n } }); }
 });
 view.addEventListener('change', ev => {
   const t = ev.target, { f, id, k } = t.dataset, v = E.minutes(t.value) == null ? null : t.value;
-  if (f === 'time') { if (S.draft?.id === id) S.draft.edited = true; setMeal(id, { time: v }); dirty = true; } else if (f === 'stime') { edit({ [k]: { [id]: { time: v } } }); dirty = true; } else if (f === 'worst') edit({ worstTime: v });
+  if (f === 'time') { if (S.draft?.id === id) S.draft.edited = true; setMeal(id, { time: v }); dirty = true; } else if (f === 'stime') { edit({ [k]: { [id]: { time: v } } }); dirty = true; } else if (f?.startsWith('cal-')) { if (calInput(f.slice(4), t.value) === false) toast('That value looks out of range, so it was not saved.'); dirty = true; } else if (f === 'worst') edit({ worstTime: v });
   else if (f === 'sleep' && t.value.trim() && !(Number(t.value.replace(',', '.')) <= 24)) toast('Enter hours of sleep from 0 to 24.');
 });
 $('head').addEventListener('change', ev => { if (ev.target.id === 'pick' && ev.target.value) openDay(ev.target.value); });

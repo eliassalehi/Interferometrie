@@ -77,6 +77,19 @@ test('lactose counts only when "no lactase" was chosen', () => {
   A.equal(S(d).ingredients[0].name, 'garlic'); A.equal(I.analysisState({ ...d['2026-01-06'] }), 'ok', 'answering does not make an analysis out of date');
   const day = Object.values(set(true))[0]; day.meals.t0_0.lactaseAmount = '2 tablets'; A.match(I.toCSV({ x: day }), /,yes,2 tablets/); A.match(I.dailyLog({ '2026-01-05': day }, '2026-01-05', '2026-01-05'), /lactase taken: 2 tablets/);
 });
+test('calorie goal, checked by hand, with safe limits', () => {
+  const p = { sex: 'female', height: 165, birthYear: 1986, activity: 'light', aim: 'keep' };   // 10*60 + 6.25*165 - 5*40 - 161 = 1270.25; x1.375 = 1746.6
+  A.equal(I.energyGoal(p, 60, 2026).goal, 1750); A.equal(I.energyGoal({ ...p, aim: 'slow' }, 60, 2026).goal, 1500); A.equal(I.energyGoal({ ...p, sex: 'male' }, 60, 2026).rest, 1440);
+  A.equal(I.energyGoal({ ...p, activity: 'low', aim: 'lose' }, 52, 2026).goal, 1200); const thin = I.energyGoal({ ...p, aim: 'lose' }, 45, 2026); A.equal(thin.goal, thin.need); A.equal(thin.notes.length, 1);
+  A.equal(I.energyGoal({ ...p, birthYear: 2012 }, 60, 2026).goal, null); A.deepEqual(I.energyGoal({ ...p, height: null }, null, 2026).missing, ['weight', 'height']); A.equal(I.energyGoal({ own: 1900 }, null, 2026).goal, 1900);
+  A.equal(I.versus(1900, 2000), 'on'); A.equal(I.versus(2300, 2000), 'above'); A.equal(I.versus(1500, 2000), 'below'); A.equal(I.versus(null, 2000), null);
+});
+test('calories: uncounted meals are never 0; my figure wins; weight loss warning', () => {
+  const m = { type: 'lunch', time: '12:00', text: 'x' }, day = { meals: { a: m, b: { ...m, text: 'y' }, c: { ...m, text: 'z' } }, analysis: { meals: { a: { sig: I.mealSig(m), nutrition: { kcal: 500, protein: 10 } }, b: { sig: I.mealSig({ ...m, text: 'old' }), nutrition: { kcal: 900 } } } } };
+  let e = I.dayEnergy(day); A.equal(e.total, 500); A.equal(e.missing, 2); A.equal(I.dayEnergy({ meals: { c: m } }).total, null);
+  e = I.dayEnergy({ ...day, corrections: { a: { kcal: 650 }, c: { kcal: 0 } } }); A.equal(e.total, 650); A.equal(e.missing, 1); A.equal(I.hasEntries({ weight: 60 }), false);
+  const w = { '2026-01-01': { weight: 80 }, '2026-03-01': { weight: 75.5 } }; A.equal(I.weightDrop(w, 'keep').pct, 6); A.equal(I.weightDrop(w, 'slow'), null); A.equal(I.weightDrop({ ...w, '2026-03-01': { weight: 78 } }), null); A.match(I.toCSV(w), /weight,,kg,,,75.5/);
+});
 test('csv', () => { const c = I.toCSV({ '2026-01-01': { meals: { a: { type: 'lunch', time: '12:00', text: '=1+1, "x"' } }, bloating: { morning: 0 } } }); A.match(c, /"'=1\+1, ""x"""/); A.match(c, /Morning 06–11,,,0/); });
 test('other symptoms: only known days count, garlic shows for bloating', () => { const o = S(fakeDays(60)).other[0]; A.equal(o.name, 'bloating'); A.ok(o.enough); A.ok(['garlic', 'fructans'].includes(o.rows[0].name)); });
 test('report prompt stays well under the size limit for a year', () => { const d = fakeDays(365), st = S(d), p = I.reportPrompt(st, I.dailyLog(d, st.from, st.to)); A.ok(Buffer.byteLength(p) < 200000, '' + p.length); A.ok(JSON.stringify(st).length < 150000); });

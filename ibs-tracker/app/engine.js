@@ -114,6 +114,40 @@
     return { ingredients: [...out.values()], triggers: [...tr.values()], nutrition: a.nutrition || null, questions: a.questions || [] };
   }
 
+  /* ---------- calories and weight: uses the estimates already made by the daily analysis ---------- */
+  const mealEnergy = (day, m) => {
+    const own = day?.corrections?.[m.id]?.kcal, ok = usable(day, m), n = ok ? day.analysis.meals[m.id].nutrition || {} : {};
+    const kcal = isNum(own) ? own : isNum(n.kcal) ? n.kcal : null;
+    return { ...m, kcal, mine: isNum(own), estimate: isNum(n.kcal) ? n.kcal : null, protein: n.protein ?? null, carbs: n.carbs ?? null, fat: n.fat ?? null, fibre: n.fibre ?? null, why: kcal != null ? '' : day?.analysis?.meals?.[m.id] && !ok ? 'changed' : 'none' };
+  };
+  function dayEnergy(day) {
+    const list = meals(day).map(m => mealEnergy(day, m)), got = list.filter(m => m.kcal != null), add = k => got.reduce((s, m) => s + (m[k] || 0), 0);
+    return { list, total: got.length ? add('kcal') : null, missing: list.length - got.length, protein: add('protein'), carbs: add('carbs'), fat: add('fat'), fibre: add('fibre') };
+  }
+  const weightOf = day => isNum(day?.weight) ? day.weight : null;
+  const ACTIVITY = { low: 1.2, light: 1.375, medium: 1.55, high: 1.725 }, AIM = { lose: -500, slow: -250, keep: 0, gain: 250 };
+  /* Mifflin-St Jeor resting energy, times activity, plus or minus the aim. Never below a safe floor. */
+  function energyGoal(p, kg, year) {
+    if (isNum(p?.own)) return { goal: p.own, own: true, notes: [] };
+    const missing = [!isNum(kg) && 'weight', !isNum(p?.height) && 'height', !isNum(p?.birthYear) && 'year of birth', !p?.sex && 'sex', !ACTIVITY[p?.activity] && 'activity', !(p?.aim in AIM) && 'aim'].filter(Boolean);
+    if (missing.length) return { goal: null, missing, notes: [] };
+    const age = year - p.birthYear; if (age < 18) return { goal: null, missing: [], notes: ['This formula is for adults. Ask a doctor or dietitian for a goal.'] };
+    const rest = 10 * kg + 6.25 * p.height - 5 * age + (p.sex === 'male' ? 5 : -161), need = rest * ACTIVITY[p.activity], bmi = kg / (p.height / 100) ** 2, notes = [];
+    let add = AIM[p.aim]; if (add < 0 && bmi < 18.5) { add = 0; notes.push('Your weight is below the healthy range for your height, so this goal keeps your weight steady. Please talk to a doctor or dietitian before trying to lose weight.'); }
+    const floor = p.sex === 'male' ? 1500 : 1200; let goal = Math.round((need + add) / 10) * 10;
+    if (goal < floor) { goal = floor; notes.push(`Raised to ${floor} kcal. Going lower should only be done with a doctor or dietitian.`); }
+    return { goal, need: Math.round(need / 10) * 10, rest: Math.round(rest / 10) * 10, notes };
+  }
+  /* Within 10% counts as on goal: the estimates are no more exact than that. */
+  const versus = (total, goal) => total == null || !goal ? null : Math.abs(total - goal) <= goal * .1 ? 'on' : total > goal ? 'above' : 'below';
+  /* A fall of 5% or more within about six months, when losing weight is not the aim. */
+  function weightDrop(days, aim) {
+    if (aim === 'lose' || aim === 'slow') return null;
+    const w = Object.keys(days).sort().filter(d => weightOf(days[d]) != null); if (w.length < 2) return null;
+    const last = w.at(-1), kg = days[last].weight, from = w.filter(d => dayNo(last) - dayNo(d) <= 183).reduce((a, d) => days[d].weight > days[a].weight ? d : a, last);
+    const pct = (days[from].weight - kg) / days[from].weight * 100; return pct >= 5 ? { from, to: last, pct: Math.round(pct), kg: Math.round((days[from].weight - kg) * 10) / 10 } : null;
+  }
+
   /* ---------- Claude call 1: one day's food ---------- */
   function foodPrompt(day, known) {
     const ms = meals(day);
@@ -511,9 +545,10 @@ Reply with only this JSON:
     const rows = [H];
     for (const d of Object.keys(days).sort()) {
       const x = days[d], f = x.factors || {};
-      for (const m of meals(x)) { const e = effective(x, m.id), n = e?.nutrition || {};
+      for (const m of meals(x)) { const e = effective(x, m.id), n = { ...(e?.nutrition || {}) }, own = x.corrections?.[m.id]?.kcal; if (isNum(own)) n.kcal = own;
         rows.push([d, 'meal', m.time, m.type, m.text, m.portion, '', e?.ingredients.map(i => i.name + (i.source === 'assumed' ? ' (assumed)' : '')).join('; '), e?.triggers.map(t => `${t.trigger}: ${t.ingredient} (${t.level})`).join('; '), n.kcal, n.protein, n.carbs, n.fat, n.fibre, m.lactase === true ? 'yes' : m.lactase === false ? 'no' : '', m.lactase === true ? m.lactaseAmount : '']); }
       for (const p of PERIODS) if (bloat(x, p.id) != null) rows.push([d, 'gas', '', p.label + ' ' + p.hours, '', '', bloat(x, p.id)]);
+      if (isNum(x.weight)) rows.push([d, 'weight', '', 'kg', '', '', x.weight]);
       if (x.worstTime) rows.push([d, 'worst gas', x.worstTime]);
       for (const s of symptoms(x)) rows.push([d, 'symptom', s.time, s.name, '', '', s.severity]);
       if (x.noOther && !symptoms(x).length) rows.push([d, 'symptom', '', 'no other symptoms']);
@@ -527,6 +562,6 @@ Reply with only this JSON:
   }
 
   globalThis.IBS = { VERSION, PERIODS, MEAL_TYPES, TRIGGERS, SYMPTOMS, LEVELS, WINDOWS, MIN_N, isObj, clone, merge, equal, dateStr, validDate, dayNo, addDays, logicalToday, minutes, dayMinutes, periodOf,
-    live, meals, symptoms, stools, bloat, worst, mealSig, mealState, analysisState, hasEntries, complete, usable, cleanName, keyOf, effective, foodPrompt, readFood, bloatObs, stats, redFlags, dailyLog, reportPrompt, readReport,
+    live, meals, symptoms, stools, bloat, worst, mealSig, mealState, analysisState, hasEntries, complete, usable, cleanName, keyOf, effective, foodPrompt, readFood, bloatObs, stats, redFlags, mealEnergy, dayEnergy, weightOf, energyGoal, versus, weightDrop, dailyLog, reportPrompt, readReport,
     makeBackup, readBackup, planImport, toCSV };
 })();
